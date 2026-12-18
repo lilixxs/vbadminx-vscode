@@ -22,7 +22,10 @@ export async function startLanguageClient(context: vscode.ExtensionContext): Pro
   const previews = vscode.workspace.registerTextDocumentContentProvider('vba-preview', { provideTextDocumentContent: uri => originalContent.get(uri.toString()) ?? '' });
   context.subscriptions.push(vscode.workspace.onDidCloseTextDocument(document => { if (document.uri.scheme === 'vba-preview') { originalContent.delete(document.uri.toString()); } }));
   const clientOptions: LanguageClientOptions = {
-    documentSelector: [{ scheme: 'file', language: 'vba' }],
+    documentSelector: [
+      { scheme: 'file', language: 'vba' },
+      { scheme: 'vbe', language: 'vba' },
+    ],
     synchronize: { fileEvents: watcher, configurationSection: 'vbadminx' },
     middleware: {
       provideRenameEdits: async (document, position, newName, token, next) => {

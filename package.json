@@ -2,7 +2,7 @@
   "name": "vbadminx-vscode",
   "displayName": "VBAdminx",
   "description": "%ext.description%",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "icon": "resources/icon.png",
   "publisher": "lilixxs",
   "private": true,
@@ -36,6 +36,9 @@
     "onLanguage:vba",
     "onLanguageModelChatProvider:vbadminx-go",
     "onView:vbadminxSymbols",
+    "onView:vbadminxProjectTree",
+    "onDebug:vba",
+    "onMcpServerDefinitionProvider:vbadminx-mcp",
     "workspaceContains:**/vba-project.json"
   ],
   "capabilities": {
@@ -187,8 +190,100 @@
         "command": "vbadminx.previewForm",
         "title": "%cmd.previewForm%",
         "icon": "$(preview)"
+      },
+      {
+        "command": "vbadminx.openFormDesigner",
+        "title": "%cmd.openFormDesigner%",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "vbadminx.vbeConnect",
+        "title": "%cmd.vbeConnect%",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "vbadminx.vbeDisconnect",
+        "title": "%cmd.vbeDisconnect%",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "vbadminx.vbeSyncNow",
+        "title": "%cmd.vbeSyncNow%",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "vbadminx.vbeSyncPull",
+        "title": "%cmd.vbeSyncPull%"
+      },
+      {
+        "command": "vbadminx.vbeSyncPush",
+        "title": "%cmd.vbeSyncPush%"
+      },
+      {
+        "command": "vbadminx.vbeAddModule",
+        "title": "%cmd.vbeAddModule%",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "vbadminx.vbeRenameComponent",
+        "title": "%cmd.vbeRenameComponent%"
+      },
+      {
+        "command": "vbadminx.vbeDeleteComponent",
+        "title": "%cmd.vbeDeleteComponent%"
+      },
+      {
+        "command": "vbadminx.vbeRunComponentMacro",
+        "title": "%cmd.vbeRunComponentMacro%",
+        "icon": "$(play)"
+      },
+      {
+        "command": "vbadminx.vbeFocusNativeWindow",
+        "title": "%cmd.vbeFocusNativeWindow%",
+        "icon": "$(window)"
+      },
+      {
+        "command": "vbadminx.vbeProjectTree.open",
+        "title": "%cmd.vbeProjectTreeOpen%"
+      },
+      {
+        "command": "vbadminx.vbeProjectTree.refresh",
+        "title": "%cmd.vbeProjectTreeRefresh%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "vbadminx.vbeProjectTree.focus",
+        "title": "%cmd.vbeProjectTreeFocus%"
+      },
+      {
+        "command": "vbadminx.runMacro",
+        "title": "%cmd.runMacro%",
+        "icon": "$(play)"
+      },
+      {
+        "command": "vbadminx.debugMacro",
+        "title": "%cmd.debugMacro%",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "vbadminx.openImmediateWindow",
+        "title": "%cmd.openImmediateWindow%",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "vbadminx.showMcpInfo",
+        "title": "%cmd.showMcpInfo%"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vbadminx",
+          "title": "%container.vbadminx.title%",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
     "views": {
       "explorer": [
         {
@@ -196,6 +291,14 @@
           "name": "%view.symbols.name%",
           "contextualTitle": "%view.symbols.name%",
           "icon": "$(symbol-method)"
+        }
+      ],
+      "vbadminx": [
+        {
+          "id": "vbadminxProjectTree",
+          "name": "%view.vbeTree.name%",
+          "contextualTitle": "%view.vbeTree.name%",
+          "icon": "$(type-hierarchy-sub)"
         }
       ]
     },
@@ -215,13 +318,53 @@
           "command": "vbadminx.openSettings",
           "when": "view == vbadminxSymbols",
           "group": "navigation@3"
+        },
+        {
+          "command": "vbadminx.vbeConnect",
+          "when": "view == vbadminxProjectTree",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vbadminx.vbeSyncNow",
+          "when": "view == vbadminxProjectTree",
+          "group": "navigation@2"
+        },
+        {
+          "command": "vbadminx.vbeAddModule",
+          "when": "view == vbadminxProjectTree",
+          "group": "navigation@3"
+        },
+        {
+          "command": "vbadminx.vbeFocusNativeWindow",
+          "when": "view == vbadminxProjectTree",
+          "group": "navigation@4"
+        },
+        {
+          "command": "vbadminx.vbeProjectTree.refresh",
+          "when": "view == vbadminxProjectTree",
+          "group": "navigation@5"
         }
       ],
       "editor/title": [
         {
+          "command": "vbadminx.runMacro",
+          "when": "editorLangId == vba",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vbadminx.debugMacro",
+          "when": "editorLangId == vba",
+          "group": "navigation@2"
+        },
+        {
+          "command": "vbadminx.openImmediateWindow",
+          "when": "editorLangId == vba",
+          "group": "navigation@3"
+        },
+        {
           "command": "vbadminx.previewForm",
           "when": "resourceExtname == .frm",
-          "group": "navigation@1"
+          "group": "navigation@4"
         }
       ],
       "view/item/context": [
@@ -234,9 +377,107 @@
           "command": "vbadminx.symbolsRename",
           "when": "view == vbadminxSymbols && viewItem == symbol",
           "group": "1_actions"
+        },
+        {
+          "command": "vbadminx.vbeRunComponentMacro",
+          "when": "view == vbadminxProjectTree && viewItem =~ /^(vbeComponent:|vbeProcedure)/",
+          "group": "1_actions@1"
+        },
+        {
+          "command": "vbadminx.openFormDesigner",
+          "when": "view == vbadminxProjectTree && viewItem == vbeComponent:form",
+          "group": "1_actions@2"
+        },
+        {
+          "command": "vbadminx.vbeRenameComponent",
+          "when": "view == vbadminxProjectTree && viewItem =~ /^vbeComponent:(standard|class|form)/",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "vbadminx.vbeDeleteComponent",
+          "when": "view == vbadminxProjectTree && viewItem =~ /^vbeComponent:(standard|class|form)/",
+          "group": "2_manage@2"
         }
       ]
     },
+    "debuggers": [
+      {
+        "type": "vba",
+        "label": "VBAdminx VBA",
+        "languages": [
+          "vba"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "%config.debug.program%"
+              },
+              "procedure": {
+                "type": "string",
+                "description": "%config.debug.procedure%"
+              },
+              "project": {
+                "type": "string",
+                "description": "%config.debug.project%"
+              },
+              "component": {
+                "type": "string",
+                "description": "%config.debug.component%"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false
+              },
+              "useVbeInstrumentation": {
+                "type": "boolean",
+                "default": true
+              }
+            }
+          },
+          "attach": {
+            "properties": {
+              "project": {
+                "type": "string",
+                "description": "%config.debug.project%"
+              },
+              "component": {
+                "type": "string",
+                "description": "%config.debug.component%"
+              },
+              "procedure": {
+                "type": "string",
+                "description": "%config.debug.procedure%"
+              },
+              "useVbeInstrumentation": {
+                "type": "boolean",
+                "default": true
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "vba",
+            "request": "launch",
+            "name": "Run / Debug Active VBA Macro",
+            "program": "${file}"
+          }
+        ]
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "vba"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "vbadminx-mcp",
+        "label": "VBAdminx VBA & VBE MCP"
+      }
+    ],
     "configuration": {
       "title": "VBAdminx",
       "properties": {
@@ -353,6 +594,31 @@
           "default": "opencode-go/deepseek-v4.1-flash",
           "scope": "application",
           "description": "%config.go.model%"
+        },
+        "vbadminx.vbe.syncMode": {
+          "type": "string",
+          "enum": [
+            "realtime",
+            "onSave",
+            "manual"
+          ],
+          "default": "realtime",
+          "scope": "window",
+          "description": "%config.vbe.syncMode%"
+        },
+        "vbadminx.vbe.pollIntervalMs": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 30000,
+          "default": 1200,
+          "scope": "window",
+          "description": "%config.vbe.pollIntervalMs%"
+        },
+        "vbadminx.mcp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "%config.mcp.enabled%"
         }
       }
     },
@@ -394,6 +660,192 @@
           },
           "required": [
             "mode"
+          ]
+        }
+      },
+      {
+        "name": "vba_project_tree",
+        "displayName": "%tool.projectTree.displayName%",
+        "toolReferenceName": "vbaProjectTree",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(type-hierarchy-sub)",
+        "when": "isWorkspaceTrusted",
+        "userDescription": "%tool.projectTree.userDescription%",
+        "modelDescription": "Inspect the VBA project tree (Excel objects, forms, standard modules, class modules, references, and procedures) from workspace or connected VBE.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "type": "string",
+              "description": "Optional project name filter."
+            }
+          }
+        }
+      },
+      {
+        "name": "vba_module_rw",
+        "displayName": "%tool.moduleRw.displayName%",
+        "toolReferenceName": "vbaModule",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(edit)",
+        "when": "isWorkspaceTrusted",
+        "userDescription": "%tool.moduleRw.userDescription%",
+        "modelDescription": "Read or write a VBA module (.bas, .cls, .frm) in the workspace or connected VBE.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "read",
+                "write"
+              ],
+              "description": "Whether to read or write the module."
+            },
+            "project": {
+              "type": "string",
+              "description": "Optional VBA project name."
+            },
+            "module": {
+              "type": "string",
+              "description": "Module name or path."
+            },
+            "code": {
+              "type": "string",
+              "description": "New VBA source code when action is write."
+            }
+          },
+          "required": [
+            "action",
+            "module"
+          ]
+        }
+      },
+      {
+        "name": "vba_vbe_exec",
+        "displayName": "%tool.vbeExec.displayName%",
+        "toolReferenceName": "vbaExec",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(play)",
+        "when": "isWorkspaceTrusted",
+        "userDescription": "%tool.vbeExec.userDescription%",
+        "modelDescription": "Run a VBA macro or evaluate an Immediate Window expression in the connected VBE host.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "runMacro",
+                "evaluateImmediate"
+              ],
+              "description": "Execution mode."
+            },
+            "project": {
+              "type": "string",
+              "description": "Target VBE project name."
+            },
+            "component": {
+              "type": "string",
+              "description": "Component/module name for runMacro."
+            },
+            "procedure": {
+              "type": "string",
+              "description": "Sub/Function name for runMacro."
+            },
+            "args": {
+              "type": "array",
+              "description": "Optional arguments for runMacro."
+            },
+            "expression": {
+              "type": "string",
+              "description": "Immediate Window expression or statement."
+            }
+          },
+          "required": [
+            "action",
+            "project"
+          ]
+        }
+      },
+      {
+        "name": "vba_vbe_sync",
+        "displayName": "%tool.vbeSync.displayName%",
+        "toolReferenceName": "vbaSync",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(sync)",
+        "when": "isWorkspaceTrusted",
+        "userDescription": "%tool.vbeSync.userDescription%",
+        "modelDescription": "Inspect VBE sync status or trigger bidirectional sync (syncNow, pullAll, pushAll) between workspace and VBE.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "status",
+                "syncNow",
+                "pullAll",
+                "pushAll"
+              ],
+              "description": "Sync action to run."
+            },
+            "project": {
+              "type": "string",
+              "description": "Optional project name."
+            },
+            "component": {
+              "type": "string",
+              "description": "Optional component name."
+            }
+          }
+        }
+      },
+      {
+        "name": "vba_form_design",
+        "displayName": "%tool.formDesign.displayName%",
+        "toolReferenceName": "vbaFormDesign",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(layout)",
+        "when": "isWorkspaceTrusted",
+        "userDescription": "%tool.formDesign.userDescription%",
+        "modelDescription": "Read or update UserForm controls and properties in a .frm file or live VBE Designer.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "get",
+                "update"
+              ],
+              "description": "Whether to read or update form controls."
+            },
+            "project": {
+              "type": "string",
+              "description": "Optional project name."
+            },
+            "module": {
+              "type": "string",
+              "description": "Form module name."
+            },
+            "controlName": {
+              "type": "string",
+              "description": "Control name (or __FORM__) when updating."
+            },
+            "properties": {
+              "type": "object",
+              "description": "Control property updates."
+            }
+          },
+          "required": [
+            "action",
+            "module"
           ]
         }
       }

@@ -3,11 +3,15 @@ import {
   CodeActionKind, type Position, type TextEdit, type Diagnostic, type CancellationToken,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { ProjectStore, canonicalUri, isIgnoredUri, DIAGNOSTIC_SOURCE } from './language/project';
+import { ProjectStore, canonicalUri, isIgnoredUri, DIAGNOSTIC_SOURCE, type Project } from './language/project';
+import type { LanguageContext, ParsedModule, ParseOptions } from './language/model';
+import { parseModule } from './language/parser';
 import { VbaService } from './language/service';
 import { formatVba, type FormatOptions } from './language/formatter';
+import { parseVbeUri } from './vbe/types';
+import type { VbeProjectTreeResponse, VbeTreeComponentData, VbeTreeProjectData, VbeTreeReferenceData } from './vbeProjectTree';
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -17,15 +21,154 @@ let initialized: Promise<void> = Promise.resolve();
 let supportsWorkspaceFolders = false;
 const timers = new Map<string, NodeJS.Timeout>();
 const abort = (token: CancellationToken): void => { if (token.isCancellationRequested) { throw new ResponseError(LSPErrorCodes.RequestCancelled, '请求已取消。'); } };
-const moduleFor = (uri: string) => store.invalidFiles.has(canonicalUri(uri)) ? undefined : store.modules.get(canonicalUri(uri));
+const isVbeUri = (uri: string): boolean => /^vbe:/i.test(uri);
+
+// 打开的 vbe: 虚拟文档实时解析结果（VBE CodeModule 正文），优先于同名的离线磁盘模块。
+const vbeModules = new Map<string, ParsedModule>();
+let vbeRevision = 0;
+let cachedVbeRevision = -1;
+
+function liveVbeUriKey(uri: string): string | undefined {
+  const parsed = parseVbeUri(uri);
+  return parsed ? `${parsed.project.toLowerCase()}/${parsed.component.toLowerCase()}${parsed.extension}` : undefined;
+}
+
+function findLiveVbeModule(uri: string): ParsedModule | undefined {
+  if (!isVbeUri(uri)) { return undefined; }
+  const direct = vbeModules.get(uri);
+  if (direct) { return direct; }
+  const key = liveVbeUriKey(uri);
+  if (!key) { return undefined; }
+  for (const module of vbeModules.values()) {
+    if (liveVbeUriKey(module.uri) === key) { return module; }
+  }
+  return undefined;
+}
+
+function projectForUri(uri: string): Project | undefined {
+  const direct = store.projectFor(uri);
+  if (direct) { return direct; }
+  if (!isVbeUri(uri)) { return undefined; }
+  const parsed = parseVbeUri(uri);
+  if (!parsed) { return undefined; }
+  const name = parsed.project.toLowerCase();
+  return store.projects.find(project => project.name.toLowerCase() === name)
+    ?? store.projects.find(project => path.basename(project.root).toLowerCase() === name);
+}
+
+// vbe:/Project/Mod.bas 这类虚拟 URI 的离线回退：按“工程名 + 模块名（+ 扩展名类型）”映射到真实工程磁盘模块。
+// 仅用于 vbe: 文档未打开时的导航回退；打开的 vbe: 文档使用 vbeModules 中的实时解析结果。
+function resolveVbeModule(uri: string): ParsedModule | undefined {
+  if (!isVbeUri(uri)) { return undefined; }
+  const parsed = parseVbeUri(uri);
+  if (!parsed) { return undefined; }
+  const project = projectForUri(uri);
+  const component = parsed.component.toLowerCase();
+  const candidates = [...store.modules.values()]
+    .filter(module => !isVbeUri(module.uri) && module.name.toLowerCase() === component
+      && (!project || store.projectFor(module.uri) === project))
+    .sort((a, b) => a.uri.localeCompare(b.uri));
+  if (!candidates.length) { return undefined; }
+  if (parsed.extension === '.bas') { return candidates.find(module => module.kind === 'standard') ?? candidates[0]; }
+  if (parsed.extension === '.frm') { return candidates.find(module => module.kind === 'form') ?? candidates[0]; }
+  if (parsed.extension === '.cls') { return candidates.find(module => module.kind === 'class' || module.kind === 'document') ?? candidates[0]; }
+  return candidates[0];
+}
+
+function vbeParseOptions(uri: string): ParseOptions {
+  const parsed = parseVbeUri(uri);
+  const project = projectForUri(uri);
+  const disk = resolveVbeModule(uri);
+  const extension = parsed?.extension ?? '';
+  const extensionKind = extension === '.bas' ? 'standard' : extension === '.frm' ? 'form' : undefined;
+  return {
+    moduleName: parsed?.component,
+    moduleKind: disk?.kind ?? extensionKind,
+    constants: project?.config.constants,
+    targetBits: project?.config.targetBits,
+  };
+}
+
+function updateLiveVbeDocument(uri: string, text: string): ParsedModule {
+  const module = parseModule(uri, text, vbeParseOptions(uri));
+  const existing = findLiveVbeModule(uri);
+  if (existing && existing.uri !== uri) { vbeModules.delete(existing.uri); }
+  vbeModules.set(uri, module);
+  vbeRevision++;
+  return module;
+}
+
+function removeLiveVbeDocument(uri: string): void {
+  const existing = findLiveVbeModule(uri);
+  const removed = vbeModules.delete(uri) || (existing !== undefined && vbeModules.delete(existing.uri));
+  if (removed) { vbeRevision++; }
+}
+
+function refreshLiveVbeDocuments(): void {
+  for (const document of documents.all()) {
+    if (isVbeUri(document.uri)) { updateLiveVbeDocument(document.uri, document.getText()); }
+  }
+}
+
+function rawModuleFor(uri: string): ParsedModule | undefined {
+  if (isVbeUri(uri)) { return findLiveVbeModule(uri) ?? resolveVbeModule(uri); }
+  return store.modules.get(canonicalUri(uri));
+}
+
+const moduleFor = (uri: string): ParsedModule | undefined => {
+  const module = rawModuleFor(uri);
+  return module && !store.invalidFiles.has(canonicalUri(module.uri)) ? module : undefined;
+};
+
+function sourceUriFor(uri: string): string {
+  if (isVbeUri(uri)) { return findLiveVbeModule(uri)?.uri ?? resolveVbeModule(uri)?.uri ?? uri; }
+  return canonicalUri(uri);
+}
+
+function liveVbeContext(live: ParsedModule): LanguageContext {
+  const project = projectForUri(live.uri);
+  const base: LanguageContext = project
+    ? store.context(pathToFileURL(path.join(project.root, '__vbe_virtual__.bas')).href)
+    : { modules: [], typeIndexes: [] };
+  const peers = [...vbeModules.values()].filter(module =>
+    module.uri === live.uri || (project !== undefined && projectForUri(module.uri) === project));
+  const names = new Set(peers.map(module => module.name.toLowerCase()));
+  return {
+    ...base,
+    modules: [...base.modules.filter(module => !names.has(module.name.toLowerCase())), ...peers],
+  };
+}
+
+function contextForUri(uri: string): LanguageContext {
+  const canonical = canonicalUri(uri);
+  if (!isVbeUri(canonical)) { return store.context(canonical); }
+  const live = findLiveVbeModule(uri);
+  if (live) { return liveVbeContext(live); }
+  const module = resolveVbeModule(uri);
+  if (module) { return store.context(module.uri); }
+  // 没有同名模块时退回匹配工程（或首个工程）的宿主索引；仍无工程则按单文件空上下文处理。
+  const project = projectForUri(uri) ?? store.projects[0];
+  if (project) { return store.context(pathToFileURL(path.join(project.root, '__vbe_virtual__.bas')).href); }
+  return store.context(canonical);
+}
 let cachedRevision = -1;
 let cachedStore = store;
 const serviceCache = new Map<string, VbaService>();
 const serviceFor = (uri: string): VbaService => {
-  if (cachedStore !== store || cachedRevision !== store.revision) { serviceCache.clear(); cachedStore = store; cachedRevision = store.revision; }
-  const key = store.projectFor(uri)?.root ?? canonicalUri(uri);
+  if (cachedStore !== store || cachedRevision !== store.revision || cachedVbeRevision !== vbeRevision) {
+    serviceCache.clear();
+    cachedStore = store;
+    cachedRevision = store.revision;
+    cachedVbeRevision = vbeRevision;
+  }
+  const live = isVbeUri(uri) ? findLiveVbeModule(uri) : undefined;
+  const resolved = sourceUriFor(uri);
+  const project = live
+    ? projectForUri(live.uri)
+    : (projectForUri(resolved) ?? (isVbeUri(resolved) ? store.projects[0] : undefined));
+  const key = live ? `vbe:${project?.root ?? live.uri}` : (project?.root ?? canonicalUri(resolved));
   let service = serviceCache.get(key);
-  if (!service) { service = new VbaService(store.context(uri)); serviceCache.set(key, service); }
+  if (!service) { service = new VbaService(contextForUri(uri)); serviceCache.set(key, service); }
   return service;
 };
 
@@ -58,10 +201,16 @@ connection.onInitialize(params => {
 
 async function publish(uri: string): Promise<void> {
   await initialized;
-  const module = store.modules.get(canonicalUri(uri));
+  const live = isVbeUri(uri) ? findLiveVbeModule(uri) : undefined;
+  if (isVbeUri(uri) && !live) {
+    connection.sendDiagnostics({ uri, diagnostics: [] });
+    return;
+  }
+  const module = live ?? rawModuleFor(uri);
   if (!module) { connection.sendDiagnostics({ uri, diagnostics: [] }); return; }
-  let diagnostics: Diagnostic[] = [...module.diagnostics, ...store.projectDiagnostics(uri)];
-  if (!store.invalidFiles.has(canonicalUri(uri))) { diagnostics.push(...serviceFor(uri).diagnostics(module)); }
+  const sourceUri = canonicalUri(module.uri);
+  let diagnostics: Diagnostic[] = [...module.diagnostics, ...store.projectDiagnostics(sourceUri)];
+  if (!store.invalidFiles.has(sourceUri)) { diagnostics.push(...serviceFor(sourceUri).diagnostics(module)); }
   diagnostics = diagnostics.filter(diagnostic => {
     if (diagnostic.code === 'name-case' && settings.diagnostics?.nameCase === false) { return false; }
     if (String(diagnostic.code).startsWith('missing-') || diagnostic.code === 'cond.unknown') {
@@ -70,7 +219,9 @@ async function publish(uri: string): Promise<void> {
     }
     return true;
   });
-  const openDocument = documents.get(uri) ?? documents.all().find(document => canonicalUri(document.uri) === canonicalUri(uri));
+  const openDocument = documents.get(uri)
+    ?? documents.get(module.uri)
+    ?? documents.all().find(document => canonicalUri(document.uri) === sourceUri || canonicalUri(document.uri) === canonicalUri(uri));
   connection.sendDiagnostics({ uri: openDocument?.uri ?? uri, version: openDocument?.version, diagnostics });
 }
 function schedule(uri: string): void {
@@ -84,11 +235,24 @@ connection.onInitialized(async () => {
     const roots = store.roots.filter(root => !event.removed.some(folder => { try { return fileURLToPath(folder.uri) === root; } catch { return false; } }));
     for (const folder of event.added) { try { roots.push(fileURLToPath(folder.uri)); } catch {} }
     store = new ProjectStore(roots); initialized = store.initialize(); await initialized;
-    for (const document of documents.all()) { store.update(document.uri, document.getText()); schedule(document.uri); }
+    for (const document of documents.all()) {
+      if (isVbeUri(document.uri)) { updateLiveVbeDocument(document.uri, document.getText()); }
+      else { store.update(document.uri, document.getText()); }
+      schedule(document.uri);
+    }
   }); }
 });
 documents.onDidOpen(async event => {
   await initialized;
+  if (isVbeUri(event.document.uri)) {
+    updateLiveVbeDocument(event.document.uri, event.document.getText());
+    schedule(event.document.uri);
+    const project = projectForUri(event.document.uri);
+    for (const document of documents.all()) {
+      if (document.uri !== event.document.uri && isVbeUri(document.uri) && projectForUri(document.uri) === project) { schedule(document.uri); }
+    }
+    return;
+  }
   // 编辑器文本是打开时的真相（可能含未保存修改）；磁盘字节校验由 src/encoding.ts 负责，
   // 非 UTF-8 的替换字符由 ProjectStore.update 检测。此处不再调用 loadFile，避免同一文件双重解析。
   store.update(event.document.uri, event.document.getText());
@@ -96,10 +260,43 @@ documents.onDidOpen(async event => {
 });
 documents.onDidChangeContent(async event => {
   await initialized;
+  if (isVbeUri(event.document.uri)) {
+    updateLiveVbeDocument(event.document.uri, event.document.getText());
+    schedule(event.document.uri);
+    const project = projectForUri(event.document.uri);
+    if (project) {
+      for (const document of documents.all()) {
+        if (document.uri === event.document.uri) { continue; }
+        const docProject = isVbeUri(document.uri) ? projectForUri(document.uri) : store.projectFor(document.uri);
+        if (docProject === project) { schedule(document.uri); }
+      }
+    }
+    return;
+  }
   store.update(event.document.uri, event.document.getText());
-  for (const document of documents.all()) { if (store.projectFor(document.uri) === store.projectFor(event.document.uri)) { schedule(document.uri); } }
+  const project = store.projectFor(event.document.uri);
+  for (const document of documents.all()) {
+    const docProject = isVbeUri(document.uri) ? projectForUri(document.uri) : store.projectFor(document.uri);
+    if (docProject === project) { schedule(document.uri); }
+  }
 });
-documents.onDidClose(async event => { await store.close(event.document.uri); schedule(event.document.uri); });
+documents.onDidClose(async event => {
+  await initialized;
+  if (isVbeUri(event.document.uri)) {
+    removeLiveVbeDocument(event.document.uri);
+    connection.sendDiagnostics({ uri: event.document.uri, diagnostics: [] });
+    const project = projectForUri(event.document.uri);
+    if (project) {
+      for (const document of documents.all()) {
+        if (document.uri === event.document.uri) { continue; }
+        const docProject = isVbeUri(document.uri) ? projectForUri(document.uri) : store.projectFor(document.uri);
+        if (docProject === project) { schedule(document.uri); }
+      }
+    }
+    return;
+  }
+  await store.close(event.document.uri); schedule(event.document.uri);
+});
 connection.onDidChangeConfiguration(event => { settings = event.settings?.vbadminx ?? {}; for (const document of documents.all()) { schedule(document.uri); } });
 connection.onDidChangeWatchedFiles(async event => {
   const configurationChanged = event.changes.some(item => {
@@ -111,6 +308,7 @@ connection.onDidChangeWatchedFiles(async event => {
   if (configurationChanged) {
     const old = [...store.modules.keys()];
     store.modules.clear(); initialized = store.initialize(); await initialized;
+    refreshLiveVbeDocuments();
     for (const uri of old) { schedule(uri); }
   } else {
     for (const change of event.changes) { if (!/\.(bas|cls|frm)$/i.test(change.uri)) { continue; } if (change.type === 3) { store.remove(change.uri); connection.sendDiagnostics({ uri: change.uri, diagnostics: [] }); } else { await store.loadFile(change.uri); } }
@@ -204,6 +402,66 @@ connection.onRequest('vba/context', async (params: { uri: string; query?: string
   const token = params.position && service.tokenAt(module, params.position); const symbol = token && service.resolve(module, token);
   return symbol ? service.references(symbol) : [];
 });
+
+const COMPONENT_KIND_ORDER: Record<string, number> = { document: 0, form: 1, standard: 2, class: 3 };
+const MEMBER_KINDS = new Set(['sub', 'function', 'property', 'type', 'enum', 'constant', 'event']);
+
+function moduleMembers(module: ParsedModule): Array<{ name: string; kind: string; line: number; endLine: number }> {
+  const members = module.symbols
+    .filter(symbol => !symbol.scope && MEMBER_KINDS.has(symbol.kind))
+    .map(symbol => ({ name: symbol.name, kind: symbol.kind, line: symbol.selectionRange.start.line, endLine: symbol.range.end.line }))
+    .sort((a, b) => a.line - b.line || a.endLine - b.endLine || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  // Property Get/Let/Set 等同一过程的多访问器只保留一条，避免树中出现重复项。
+  const seen = new Set<string>();
+  return members.filter(member => {
+    const key = `${member.kind.toLowerCase()}:${member.name.toLowerCase()}`;
+    if (seen.has(key)) { return false; }
+    seen.add(key);
+    return true;
+  });
+}
+
+function componentDataFor(module: ParsedModule): VbeTreeComponentData {
+  return { name: module.name, kind: module.kind, uri: module.uri, procedures: moduleMembers(module) };
+}
+
+function sortComponents(components: VbeTreeComponentData[]): VbeTreeComponentData[] {
+  return [...components].sort((a, b) =>
+    (COMPONENT_KIND_ORDER[a.kind] ?? 9) - (COMPONENT_KIND_ORDER[b.kind] ?? 9)
+    || a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    || a.uri.localeCompare(b.uri));
+}
+
+function buildProjectTree(): VbeProjectTreeResponse {
+  const assigned = new Set<string>();
+  const projects: VbeTreeProjectData[] = [...store.projects]
+    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.root.localeCompare(b.root))
+    .map(project => {
+      const components = sortComponents([...store.modules.values()]
+        .filter(module => !isVbeUri(module.uri) && !store.invalidFiles.has(module.uri) && store.projectFor(module.uri) === project)
+        .map(module => { assigned.add(module.uri); return componentDataFor(module); }));
+      const references: VbeTreeReferenceData[] = [
+        ...(project.config.references ?? []).map(reference => ({
+          name: reference.name, guid: reference.guid, major: reference.major, minor: reference.minor, bitness: reference.bitness, source: 'reference' as const,
+        })),
+        ...project.indexes.map(index => ({
+          name: index.library.name, guid: index.library.guid, major: index.library.major, minor: index.library.minor, bitness: index.library.bitness, source: 'typeIndex' as const,
+        })),
+      ].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.major - b.major || a.minor - b.minor || a.source.localeCompare(b.source));
+      const item: VbeTreeProjectData = { name: project.name, root: project.root, components, references };
+      if (project.config.host !== undefined) { item.host = project.config.host; }
+      if (project.config.targetBits !== undefined) { item.targetBits = project.config.targetBits; }
+      return item;
+    });
+  // 不属于任何工程的独立 VBA 文件集中为一个离线分组，避免在资源管理器中丢失。
+  const standalone = sortComponents([...store.modules.values()]
+    .filter(module => !isVbeUri(module.uri) && !store.invalidFiles.has(module.uri) && !assigned.has(module.uri))
+    .map(componentDataFor));
+  if (standalone.length) { projects.push({ name: '独立模块', root: '', components: standalone, references: [] }); }
+  return { projects };
+}
+
+connection.onRequest('vba/projectTree', async () => { await initialized; return buildProjectTree(); });
 connection.onShutdown(() => { for (const timer of timers.values()) { clearTimeout(timer); } });
 documents.listen(connection);
 connection.listen();

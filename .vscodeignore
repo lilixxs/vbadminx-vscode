@@ -7,6 +7,7 @@ test/**
 scripts/**
 !scripts/export-com.ps1
 !scripts/discover-com.ps1
+!scripts/vbe-bridge.ps1
 poc/**
 poc/langium/node_modules/**
 dist/test/**

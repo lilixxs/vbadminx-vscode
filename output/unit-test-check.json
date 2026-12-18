@@ -1,11 +1,11 @@
 {
   "measured": true,
   "runner": "node:test",
-  "node": "v22.23.2",
-  "files": 11,
-  "tests": 143,
-  "passed": 143,
+  "node": "v22.23.4",
+  "files": 16,
+  "tests": 209,
+  "passed": 209,
   "failed": 0,
   "exitCode": 0,
-  "generatedAt": "2026-10-31T11:23:12.637Z"
+  "generatedAt": "2026-12-18T13:20:57.319Z"
 }

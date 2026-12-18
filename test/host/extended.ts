@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import * as vscode from 'vscode';
 import type { LanguageClient } from 'vscode-languageclient/node';
+import type { VbadminxApi } from '../../src/api';
 
 async function until<T>(read: () => PromiseLike<T>, accept: (value: T) => boolean, message: string): Promise<T> {
   const deadline = Date.now() + 8000;
@@ -13,7 +15,7 @@ async function until<T>(read: () => PromiseLike<T>, accept: (value: T) => boolea
 interface ServerEdit { changes: Record<string, Array<{ range: { start: vscode.Position; end: vscode.Position }; newText: string }>>; }
 interface Status { projects: Array<{ name: string; files: number; indexes: unknown[]; errors: string[] }>; invalidUtf8: string[]; }
 
-export async function runExtended(api: { client: LanguageClient }, root: vscode.Uri): Promise<string[]> {
+export async function runExtended(api: { client: LanguageClient } & Partial<VbadminxApi>, root: vscode.Uri): Promise<string[]> {
   const id = randomUUID().slice(0, 8);
   const name = `HostChecks${id}`;
   const directory = vscode.Uri.joinPath(root, `_host_checks_${id}`);
@@ -106,6 +108,102 @@ export async function runExtended(api: { client: LanguageClient }, root: vscode.
     assert.equal(range.lineAt(1).text, '    Dim first As Long');
     assert.equal(range.lineAt(2).text, 'dim second as long', '末端字符为 0 的下一行不应改变');
     results.push('rangeFormattingExclusiveEnd');
+
+    // 扩展 API v1、新增命令、AI 工具与 MCP 服务检查
+    assert.equal(api.apiVersion, '1.0', '对外 API 版本为 1.0');
+    assert.ok(api.vbe && api.sync && api.debug && api.forms && api.language && api.mcp, '对外 API 暴露全部子域');
+    const apiTree = await api.language!.getProjectTree();
+    assert.ok(apiTree.projects.length >= 1, 'API 工程树返回示例工程');
+    results.push('vbadminxApiV1');
+
+    const registeredCommands = await vscode.commands.getCommands(true);
+    for (const cmd of [
+      'vbadminx.vbeConnect',
+      'vbadminx.vbeDisconnect',
+      'vbadminx.vbeSyncNow',
+      'vbadminx.vbeProjectTree.focus',
+      'vbadminx.vbeProjectTree.refresh',
+      'vbadminx.runMacro',
+      'vbadminx.debugMacro',
+      'vbadminx.openImmediateWindow',
+      'vbadminx.openFormDesigner',
+      'vbadminx.showMcpInfo',
+    ]) {
+      assert.ok(registeredCommands.includes(cmd), `新增命令已注册：${cmd}`);
+    }
+    results.push('newCommandsRegistered');
+
+    const expectedTools = ['get_vba_context', 'vba_project_tree', 'vba_module_rw', 'vba_vbe_exec', 'vba_vbe_sync', 'vba_form_design'];
+    await until(
+      async () => vscode.lm.tools.map(tool => tool.name),
+      names => expectedTools.every(toolName => names.includes(toolName)),
+      '全部 6 个原生 AI Agent 工具已注册',
+    );
+    results.push('agentToolsRegistered');
+
+    const treeResponse = await api.client.sendRequest<{ projects: Array<{ name: string; components: Array<{ name: string; kind: string }> }> }>('vba/projectTree');
+    assert.ok(treeResponse.projects.some(p => p.components.some(c => c.name === 'Demo' || c.name === 'LoginForm')), 'vba/projectTree 返回工程组件');
+    results.push('vbeProjectTreeLsp');
+
+    const mcpInfo = await api.mcp!.getServerInfo();
+    assert.equal(mcpInfo.running, true, '本地 MCP HTTP 桥在激活后运行');
+    assert.ok(mcpInfo.url && mcpInfo.url.startsWith('http://127.0.0.1:'), 'MCP 服务绑定在本地回环地址');
+    const healthRes = await fetch(mcpInfo.url.replace(/\/mcp$/, '/health'));
+    assert.equal(healthRes.status, 200, 'MCP /health 端点可达');
+    const unauth = await fetch(mcpInfo.url!, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}' });
+    assert.equal(unauth.status, 401, 'MCP HTTP 桥拒绝未授权请求');
+    results.push('mcpHttpBridge');
+
+    // 原生 VS Code 调试会话 + 立即窗口求值（stopOnEntry + stackTrace + evaluate）
+    const callerUri = vscode.Uri.joinPath(root, 'Caller.bas');
+    let startedSession: vscode.DebugSession | undefined;
+    const sessionStarted = new Promise<vscode.DebugSession>(resolve => {
+      const sub = vscode.debug.onDidStartDebugSession(session => {
+        if (session.type === 'vba') {
+          sub.dispose();
+          resolve(session);
+        }
+      });
+    });
+    const sessionTerminated = new Promise<void>(resolve => {
+      const sub = vscode.debug.onDidTerminateDebugSession(session => {
+        if (session.type === 'vba') {
+          sub.dispose();
+          resolve();
+        }
+      });
+    });
+    const debugStarted = await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0], {
+      type: 'vba',
+      request: 'launch',
+      name: 'Host Debug Check',
+      program: callerUri.fsPath,
+      procedure: 'Main',
+      stopOnEntry: true,
+    });
+    assert.equal(debugStarted, true, '原生 VBA 调试会话成功启动');
+    startedSession = await sessionStarted;
+    await until(
+      async () => {
+        try {
+          return await startedSession!.customRequest('stackTrace', { threadId: 1 }) as { stackFrames?: Array<{ name: string }> };
+        } catch {
+          return { stackFrames: [] };
+        }
+      },
+      res => Array.isArray(res.stackFrames) && res.stackFrames.length > 0,
+      '调试会话完成配置并停在入口断点',
+    );
+    const evalResp = await startedSession.customRequest('evaluate', { expression: '? AddNumbers(3, 4)', context: 'repl' }) as { result?: string };
+    assert.equal(evalResp.result, '7', '立即窗口在调试会话中正确求值跨模块函数');
+    await vscode.debug.stopDebugging(startedSession);
+    await sessionTerminated;
+    results.push('nativeVbaDebugAndImmediate');
+
+    const formUri = vscode.Uri.joinPath(root, 'LoginForm.frm');
+    await vscode.commands.executeCommand('vbadminx.openFormDesigner', formUri);
+    results.push('formDesignerOpen');
+
     return results;
   } finally {
     for (const document of vscode.workspace.textDocuments.filter(document => document.uri.path.startsWith(directory.path))) {
@@ -114,6 +212,6 @@ export async function runExtended(api: { client: LanguageClient }, root: vscode.
         await vscode.commands.executeCommand('workbench.action.files.revert');
       }
     }
-    await vscode.workspace.fs.delete(directory, { recursive: true, useTrash: false });
+    await rm(directory.fsPath, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   }
 }

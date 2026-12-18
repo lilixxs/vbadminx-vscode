@@ -1,5 +1,5 @@
 {
-  "vscodeVersion": "1.104.3",
+  "vscodeVersion": "1.150.0",
   "passed": [
     "activation",
     "definition",
@@ -31,7 +31,14 @@
     "crossFileRenameSingleUndo",
     "invalidUtf8SuspendsSemanticEdits",
     "fileWatcherCreateDelete",
-    "rangeFormattingExclusiveEnd"
+    "rangeFormattingExclusiveEnd",
+    "vbadminxApiV1",
+    "newCommandsRegistered",
+    "agentToolsRegistered",
+    "vbeProjectTreeLsp",
+    "mcpHttpBridge",
+    "nativeVbaDebugAndImmediate",
+    "formDesignerOpen"
   ],
   "failed": []
 }
