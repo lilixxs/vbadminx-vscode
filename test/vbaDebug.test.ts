@@ -1029,3 +1029,57 @@ test('VbaDebugSession 离线启动盘符路径时可加载同目录兄弟模块�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('VbaDebugSession 在 transport.listProjects() 返回空数组时 launch 回退到离线调试', async () => {
+  const { VbaDebugSession } = await loadAdapterModule();
+  const emptyTransport = new FakeVbeDebugTransport('Option Explicit');
+  emptyTransport.projects.length = 0;
+  const session: any = new VbaDebugSession({ transport: emptyTransport as unknown as VbeBridgeTransport });
+  const messages: Array<Record<string, any>> = [];
+  session.onDidSendMessage((msg: unknown) => messages.push(msg as Record<string, any>));
+
+  const code = ['Option Explicit', 'Public Sub Main()', '    Dim x As Long', '    x = 42', 'End Sub'].join('\n');
+  dispatchDap(session, 1, 'initialize', {});
+  dispatchDap(session, 2, 'launch', {
+    type: 'vba',
+    request: 'launch',
+    name: 'offline-fallback',
+    procedure: 'Main',
+    stopOnEntry: true,
+    modules: [{ name: 'FallbackMod', code }],
+  });
+  await waitFor(() => messages.some(message => message.type === 'event' && message.event === 'initialized'), 500, 'initialized');
+  dispatchDap(session, 3, 'configurationDone', {});
+  await waitFor(() => messages.some(message => message.type === 'event' && message.event === 'stopped' && message.body?.reason === 'entry'), 1000, 'entry stop');
+
+  dispatchDap(session, 4, 'stackTrace', { threadId: 1 });
+  await waitFor(() => messages.some(message => message.type === 'response' && message.request_seq === 4), 500, 'stackTrace response');
+  const stackResp = messages.find(message => message.type === 'response' && message.request_seq === 4);
+  assert.ok(Array.isArray(stackResp?.body?.stackFrames) && stackResp.body.stackFrames.length > 0);
+
+  dispatchDap(session, 5, 'disconnect', {});
+  await waitFor(() => messages.some(message => message.type === 'response' && message.request_seq === 5), 500, 'disconnect response');
+  session.dispose();
+});
+
+test('VbaDebugSession 在无可用 VBE 工程时 attach 给出错误并终止', async () => {
+  const { VbaDebugSession } = await loadAdapterModule();
+  const emptyTransport = new FakeVbeDebugTransport('Option Explicit');
+  emptyTransport.projects.length = 0;
+  const session: any = new VbaDebugSession({ transport: emptyTransport as unknown as VbeBridgeTransport });
+  const messages: Array<Record<string, any>> = [];
+  session.onDidSendMessage((msg: unknown) => messages.push(msg as Record<string, any>));
+
+  dispatchDap(session, 1, 'initialize', {});
+  dispatchDap(session, 2, 'attach', {
+    type: 'vba',
+    request: 'attach',
+    name: 'attach-empty',
+    procedure: 'Main',
+  });
+  await waitFor(() => messages.some(message => message.type === 'event' && message.event === 'initialized'), 500, 'initialized');
+  dispatchDap(session, 3, 'configurationDone', {});
+  await waitFor(() => messages.some(message => message.type === 'event' && message.event === 'terminated'), 1000, 'terminated event');
+  assert.ok(messages.some(message => message.type === 'event' && message.event === 'output' && String(message.body?.output ?? '').includes('无法附着到 VBE')));
+  session.dispose();
+});

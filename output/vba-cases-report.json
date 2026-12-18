@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-29T16:33:24.160Z",
+  "generatedAt": "2026-12-18T14:09:17.125Z",
   "parser": "VBAdminx dist/src/language/parser（容错结构级分析器，非完整 VBA 编译器）",
   "overall": {
     "total": 105,

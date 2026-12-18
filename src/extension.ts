@@ -46,7 +46,7 @@ function createUnsupportedVbeTransport(): VbeBridgeTransport {
   return {
     connect: async () => unsupported('connect'),
     disconnect: async () => undefined,
-    listProjects: async () => [],
+    listProjects: async () => unsupported('listProjects'),
     getComponentCode: async () => unsupported('getComponentCode'),
     setComponentCode: async () => unsupported('setComponentCode'),
     addComponent: async () => unsupported('addComponent'),
@@ -274,7 +274,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Vbadmi
   });
 
   // 原生 VS Code 调试器（F5 运行/调试 + 断点 + 调用栈 + 变量 + Debug Console 立即窗口）。
-  registerVbaDebugging(context, { getTransport: () => vbeManager.transport });
+  registerVbaDebugging(context, { getTransport: () => (vbeManager.connected ? vbeManager.transport : undefined) });
 
   // 侧栏 VBA 工程树（连接 VBE 时展示实时 VBAProject 树；离线时展示工程树）。
   const projectTree = registerVbeProjectTree(context, {

@@ -5,7 +5,7 @@
 [![Installs](https://img.shields.io/visual-studio-marketplace/i/lilixxs.vbadminx-vscode)](https://marketplace.visualstudio.com/items?itemName=lilixxs.vbadminx-vscode)
 [![Release](https://github.com/lilixxs/vbadminx-vscode/actions/workflows/release.yml/badge.svg)](https://github.com/lilixxs/vbadminx-vscode/actions/workflows/release.yml)
 
-VS Code 扩展（`vbadminx-vscode` 0.3.1，显示名 **VBAdminx**）：用于在 VS Code 中替代 VBA VBE 编辑器的开发套件，提供 **VBA 工程资源管理器树视图**、**Windows Excel VBE COM 连接与双向实时同步**、**原生 VBA 调试与立即窗口**、**交互式 `.frm` 窗体设计器与 VBE 原生窗体嵌入**、**离线及 `vbe:` 虚拟文档语言服务器（LSP）**、**COM 可移植类型索引**、**对外扩展 API v1.0**、**HTTP/Stdio MCP 服务**与 **原生 VS Code AI Agent 工具**。
+VS Code 扩展（`vbadminx-vscode` 0.3.2，显示名 **VBAdminx**）：用于在 VS Code 中替代 VBA VBE 编辑器的开发套件，提供 **VBA 工程资源管理器树视图**、**Windows Excel VBE COM 连接与双向实时同步**、**原生 VBA 调试与立即窗口**、**交互式 `.frm` 窗体设计器与 VBE 原生窗体嵌入**、**离线及 `vbe:` 虚拟文档语言服务器（LSP）**、**COM 可移植类型索引**、**对外扩展 API v1.0**、**HTTP/Stdio MCP 服务**与 **原生 VS Code AI Agent 工具**。
 
 - 首版需求：[docs/requirements.md](docs/requirements.md) ｜ 实现与验证细节：[docs/implementation.md](docs/implementation.md)
 - 功能总览与截图：[docs/features.md](docs/features.md) ｜ Langium 评估：[docs/langium-evaluation.md](docs/langium-evaluation.md)

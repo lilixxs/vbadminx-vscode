@@ -482,8 +482,8 @@ export class VbaDebugSession implements vscode.DebugAdapter {
       let connected = false;
       if (transport) {
         try {
-          await transport.listProjects();
-          connected = true;
+          const projects = await transport.listProjects();
+          connected = Array.isArray(projects) && projects.length > 0;
         } catch {
           connected = false;
         }
@@ -506,6 +506,10 @@ export class VbaDebugSession implements vscode.DebugAdapter {
         } else {
           await this.runVbeNoDebug(transport, target.project, target.component, target.procedure);
         }
+      } else if (this.launchConfig.request === 'attach') {
+        this.sendOutput('VBAdminx: 无法附着到 VBE（尚未连接或未检测到可用的 VBA 工程）。\n', 'stderr');
+        this.sendTerminated();
+        return;
       } else {
         await this.startOffline();
       }
